@@ -1103,7 +1103,11 @@ function parcaHazirla(r) {
   parcaSonuclari = [];
   parcaSatirCiz();
   parcaBilgi("");
-  $("parca-aciklama").textContent = `Bu modelde denenecek parçalar: ${p.liste}. Otomatik testlerden sonra LED ve düğme için sizden yardım istenir.`;
+  const eksik = [];
+  if (!p.mik) eksik.push("mikrofon testi yalnız ilk model Deneyap Kart'ta yapılır");
+  if (!/hareket sensörü/.test(p.liste)) eksik.push("hareket sensörü testi yalnız Deneyap Kart ve Kart v2'de yapılır");
+  $("parca-aciklama").textContent = `Bu modelde (${r.model}) denenecek parçalar: ${p.liste}. Otomatik testlerden sonra LED ve düğme için sizden yardım istenir.` +
+    (eksik.length ? ` Not: ${eksik.join("; ")}.` : "");
   $("btn-parca").disabled = false;
   $("btn-parca").textContent = "Parça testlerini başlat";
   kap.hidden = false;
