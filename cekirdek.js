@@ -116,6 +116,8 @@ export const CEVIRI = [
   ["Mikrofon arayuzu baslatilamadi", "Mikrofon arayüzü başlatılamadı"],
   ["Mikrofondan veri gelmiyor (hep ayni deger)", "Mikrofondan veri gelmiyor (hep aynı değer)"],
   ["Mikrofon calisiyor ama el cirpma sesi duyulmadi", "Mikrofon çalışıyor ama el çırpma sesi duyulmadı"],
+  ["Mikrofon ortam sesini duyuyor ama ortam gurultulu, el cirpma ayirt edilemedi", "Mikrofon ortam sesini duyuyor (yani çalışıyor), ama ortam gürültülü olduğu için el çırpma ayırt edilemedi"],
+  ["Mikrofondan surekli yuksek gurultu geliyor (veri hatti kopuk olabilir)", "Mikrofondan sürekli yüksek gürültü geliyor: veri hattı kopuk olabilir"],
   ["Bu model icin boyle bir test yok", "Bu model için böyle bir test yok"],
   ["Grup hic sinyal gecirmiyor (kablo takili mi?)", "Grubun hiçbir pini sinyal geçirmedi (kablolar takılı mı?)"],
   ["Grup hep LOW (bir pin GND'ye kisa devre ya da jumper GND'ye degiyor)", "Grup hep 0 V'ta: bir pin GND'ye kısa devre ya da bir jumper GND hattına değiyor"],

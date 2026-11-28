@@ -473,26 +473,52 @@ void mikrofonTesti() {
     bilesenYaz("MIK", "BOZUK", "Mikrofon arayuzu baslatilamadi", "");
     return;
   }
+  // Mikrofon acildiktan sonra ~1 sn kendi kendine oturur (cikis buyuk bir degerden yavasca sifira kayar;
+  // Deneyap Kart'ta olculdu). Bu sure atlanir ve yavas kayma DC engelleyici suzgecle (~13 Hz) temizlenir.
+  // Sessizlik seviyesi pencerelerin ortancasidir; el cirpma en yuksek pencerenin bunu belirgin asmasidir.
+  const uint32_t OTURMA = 1000, DINLEME = 4000;
   int16_t tampon[800];                          // 50 ms
-  float enAz = 1e9, enCok = 0;
+  float rmsler[100];
+  int adet = 0;
+  float x1 = 0, y1 = 0;
   int16_t ilk = 0; bool ayni = true; bool ilkVar = false;
   uint32_t t0 = millis();
-  int pencere = 0;
-  while (millis() - t0 < 4000) {
+  bool hazirYazildi = false;
+  while (millis() - t0 < OTURMA + DINLEME) {
     size_t n = i2s.readBytes((char*)tampon, sizeof(tampon)) / 2;
     if (n == 0) continue;
-    double ort = 0; for (size_t i = 0; i < n; i++) ort += tampon[i]; ort /= n;
-    double e = 0; for (size_t i = 0; i < n; i++) { double x = tampon[i] - ort; e += x * x; }
+    double e = 0;
+    for (size_t i = 0; i < n; i++) {
+      float x = tampon[i];
+      float y = x - x1 + 0.995f * y1;
+      x1 = x; y1 = y;
+      e += (double)y * y;
+      if (!ilkVar) { ilk = tampon[i]; ilkVar = true; } else if (tampon[i] != ilk) ayni = false;
+    }
     float rms = sqrt(e / n);
-    for (size_t i = 0; i < n; i++) { if (!ilkVar) { ilk = tampon[i]; ilkVar = true; } else if (tampon[i] != ilk) ayni = false; }
-    if (++pencere > 4) { enAz = fminf(enAz, rms); enCok = fmaxf(enCok, rms); }   // ilk 200 ms oturma
+#ifdef DPT_DENEME
+    Serial.printf("MIKP %lu %.1f\n", (unsigned long)(millis() - t0), rms);
+#endif
+    if (millis() - t0 < OTURMA) continue;
+    if (!hazirYazildi) { Serial.println("DPT;MIK_HAZIR"); hazirYazildi = true; }   // uygulama "simdi el cirpin" der
+    if (adet < 100) rmsler[adet++] = rms;
   }
   i2s.end();
   pinMode(12, INPUT); pinMode(13, INPUT);
+  float sirali[100];
+  memcpy(sirali, rmsler, sizeof(float) * adet);
+  for (int i = 1; i < adet; i++) { float v = sirali[i]; int j = i - 1; while (j >= 0 && sirali[j] > v) { sirali[j + 1] = sirali[j]; j--; } sirali[j + 1] = v; }
+  float sessiz = adet ? sirali[adet / 2] : 0, enCok = adet ? sirali[adet - 1] : 0;
   char d[80];
-  snprintf(d, sizeof(d), "sessiz %.0f, en yuksek %.0f, oran %.1f", enAz, enCok, enAz > 0 ? enCok / enAz : 0);
-  if (ayni || enCok < 1) bilesenYaz("MIK", "BOZUK", "Mikrofondan veri gelmiyor (hep ayni deger)", d);
-  else if (enCok < enAz * 3) bilesenYaz("MIK", "UYARI", "Mikrofon calisiyor ama el cirpma sesi duyulmadi", d);
+  snprintf(d, sizeof(d), "sessiz %.0f, en yuksek %.0f, oran %.1f", sessiz, enCok, sessiz > 0 ? enCok / sessiz : 0);
+  if (ayni || adet == 0 || enCok < 0.5f) bilesenYaz("MIK", "BOZUK", "Mikrofondan veri gelmiyor (hep ayni deger)", d);
+  else if (sessiz > 1000) bilesenYaz("MIK", "UYARI", "Mikrofondan surekli yuksek gurultu geliyor (veri hatti kopuk olabilir)", d);
+  // Olculen (Deneyap Kart, oda): elektriksel sessizlik ~2, odadaki konusma/tikirti 25-60. Yakindan el cirpma
+  // bunun cok ustundedir; bu yuzden en az 150 ve sessizligin 8 kati aranir.
+  else if (enCok < sessiz * 8 || enCok < 150) {
+    if (sessiz > 15) bilesenYaz("MIK", "UYARI", "Mikrofon ortam sesini duyuyor ama ortam gurultulu, el cirpma ayirt edilemedi", d);
+    else bilesenYaz("MIK", "UYARI", "Mikrofon calisiyor ama el cirpma sesi duyulmadi", d);
+  }
   else bilesenYaz("MIK", "OK", "Mikrofon sesi duyuyor", d);
 }
 #endif

@@ -126,9 +126,21 @@ class SeriOkuyucu {
     if (!this.kapaniyor) this.koptu = true;
   }
 
+  // Yazmalar sıraya girer: LED testinde arka planda sürekli veri gönderilirken gelen bir komut
+  // "WritableStream is locked" hatası vermesin.
   async yaz(metin) {
-    const yazici = this.port.writable.getWriter();
-    try { await yazici.write(new TextEncoder().encode(metin)); } finally { yazici.releaseLock(); }
+    const onceki = this.zincir || Promise.resolve();
+    let bitti;
+    this.zincir = new Promise((r) => (bitti = r));
+    this.bekleyen = (this.bekleyen || 0) + 1;
+    try {
+      await onceki;
+      const yazici = this.port.writable.getWriter();
+      try { await yazici.write(new TextEncoder().encode(metin)); } finally { yazici.releaseLock(); }
+    } finally {
+      this.bekleyen--;
+      bitti();
+    }
   }
 
   async kapat() {
@@ -279,11 +291,45 @@ async function yazilimYukleHizla(port, hiz) {
       compress: true,
       reportProgress: (_i, yazilan, toplam) => ilerleme(yazilan / toplam),
     });
-    try { await loader.after("hard_reset"); } catch (e) { log("Yeniden başlatma komutu: " + e); }
+    await kartiYenidenBaslat(port, loader);
     return aile;
   } finally {
     try { await transport.disconnect(); } catch (e) {}
   }
+}
+
+// esptool-js 0.7.0'ın "hard_reset"i CP210x'li kartlarda RTS'ye darbe vermez (yalnız RTS'yi bırakır) ve
+// DTR'yi açık bırakır: kart yeniden başlamaz ya da BOOT basılıymış gibi yükleme modunda açılır.
+// Bu yüzden USB-seri köprülü kartlarda yeniden başlatma elle yapılır: DTR kapalı (BOOT serbest),
+// RTS 120 ms açık (EN/RESET basılı), sonra RTS kapalı. Yerleşik USB'li kartlarda kütüphanenin yolu kullanılır.
+async function kartiYenidenBaslat(port, loader) {
+  try {
+    if (usbTuru(port) === "uart") {
+      log("Kart yeniden başlatılıyor (RESET hattı)…");
+      await port.setSignals({ dataTerminalReady: false, requestToSend: true });
+      await bekle(120);
+      await port.setSignals({ dataTerminalReady: false, requestToSend: false });
+    } else {
+      await loader.after("hard_reset");
+    }
+  } catch (e) {
+    log("Yeniden başlatma komutu: " + e);
+  }
+}
+
+// Kapalı bir USB-seri portunu açıp karta RESET verir (BOOT serbest), sonra kapatır.
+async function resetVer(port) {
+  try {
+    await port.open({ baudRate: 115200 });
+    await port.setSignals({ dataTerminalReady: false, requestToSend: true });
+    await bekle(120);
+    await port.setSignals({ dataTerminalReady: false, requestToSend: false });
+  } catch (e) {
+    log("RESET verilemedi: " + e);
+  } finally {
+    try { await port.close(); } catch (e) {}
+  }
+  await bekle(300);
 }
 
 async function yazilimYukle(port) {
@@ -382,6 +428,12 @@ async function testEt(tekrar = false, secenek = {}) {
       }
       mesaj("Pinler test ediliyor…");
       sonuc = await yenidenBaglanTest(port, aile === "ESP32-S2" ? 1000 : 1800);
+      if (!sonuc && usbTuru(sonPort) === "uart") {
+        // Kart yükleyicide takılı kalmış olabilir: bir kez RESET verip yeniden dene.
+        log("Kart cevap vermedi; RESET verilip yeniden deneniyor.");
+        await resetVer(sonPort);
+        sonuc = await yenidenBaglanTest(sonPort, 1800, 10000);
+      }
       if (!sonuc) throw new KullaniciHatasi("Kart test sonucunu göndermedi. Kartı çıkarıp tekrar takın ve yeniden deneyin.");
       adim("test", "tamam");
     }
@@ -1104,7 +1156,7 @@ async function parcaTestEt() {
       const renk = RENK_AD[c];
       if (p.led === "kart" && c === "r") {
         await parcaKomut(ok, `B:${duzenek}:led:r`, 5000);
-        akis = setInterval(() => { ok.yaz("\0".repeat(64)).catch(() => {}); }, 15);
+        akis = setInterval(() => { if (!ok.bekleyen) ok.yaz("\0".repeat(64)).catch(() => {}); }, 15);
       } else if (p.led === "kart" && c === "g") {
         await parcaKomut(ok, `B:${duzenek}:led:g`, 5000);
       } else {
@@ -1162,11 +1214,24 @@ async function parcaTestEt() {
 
     // 4) mikrofon (Deneyap Kart)
     if (p.mik) {
-      const c = await parcaSor("Mikrofon testi: \"Başlat\"a basın, 1 saniye sonra karta 10-20 cm yakından 2-3 kez el çırpın.",
+      const c = await parcaSor("Mikrofon testi: \"Başlat\"a basın; \"Şimdi el çırpın\" yazısı çıkınca karta 10-20 cm yakından 2-3 kez el çırpın.",
         [["b", "Başlat", "ana-buton kucuk"], ["a", "Atla"]]);
       if (c === "b") {
-        parcaBilgi("Dinleniyor… Şimdi el çırpın.");
-        const mik = await parcaKomut(ok, `B:${duzenek}:mik`, 9000);
+        // Mikrofon açıldıktan sonra ~1 sn oturur; kart hazır olunca DPT;MIK_HAZIR yazar.
+        parcaBilgi("Mikrofon hazırlanıyor, bekleyin…");
+        const idx = ok.satirlar.length;
+        await ok.yaz(`B:${duzenek}:mik\n`);
+        let hazir = false;
+        const izle = setInterval(() => {
+          if (!hazir && ok.satirlar.slice(idx).includes("DPT;MIK_HAZIR")) {
+            hazir = true;
+            parcaBilgi("Dinleniyor… ŞİMDİ EL ÇIRPIN (2-3 kez, 4 saniye içinde)!");
+          }
+        }, 30);
+        let blok;
+        try { blok = await parcaBekle(ok, idx, 12000); } finally { clearInterval(izle); }
+        if (!blok) throw new KullaniciHatasi("Kart mikrofon testine cevap vermedi. Kartı çıkarıp takın ve pin testinden başlayın.");
+        const mik = blokCoz(blok);
         parcaBilgi("");
         for (const b of mik.bilesenler) parcaEkle(b.kod, b.durum, tr(b.aciklama), b.deger);
       } else {

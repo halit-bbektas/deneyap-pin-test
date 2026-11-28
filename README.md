@@ -51,7 +51,7 @@ Pin testinden sonra kartın üstündeki parçalar modele göre denenir (komut `B
 | Hareket sensörü (LSM6DSM) | Otomatik; WHO_AM_I, ölçüm ve sensörün öz-testi | Deneyap Kart, v2 |
 | RGB LED | Her renk yakılır, kullanıcı onaylar | Hepsi |
 | BUT düğmesi | Kullanıcının basması beklenir | Hepsi |
-| Mikrofon (MP34DT05) | El çırpma sesi ölçülür | Deneyap Kart |
+| Mikrofon (MP34DT05) | Açılıştaki ~1 sn oturma atlanır, sonra 4 sn dinlenir; el çırpma sessizliğin 8 katı ve en az 150 olmalı | Deneyap Kart |
 
 Her sorunlu parça için uygulama olası sebebi ve yapılacakları gösterir. Hareket sensörü testleri Deneyap Kart v2 ile doğrulandı (öz-test farkı ivme 265–618 mg, jiroskop 380–429 dps; veri sayfası sınırları 90–1700 mg ve 150–700 dps). Mikrofon testi henüz gerçek kartla doğrulanmadığı için "arızalı" yerine en fazla "kontrol et" sonucu verir.
 
