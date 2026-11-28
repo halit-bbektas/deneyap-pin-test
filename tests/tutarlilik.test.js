@@ -94,3 +94,19 @@ test("sayfa uygulamayı, uygulama da çekirdeği modül olarak yükler", () => {
   assert.match(oku("index.html"), /<script type="module" src="app\.js"><\/script>/);
   assert.match(oku("app.js"), /from "\.\/cekirdek\.js"/);
 });
+
+test("test yazılımının arıza sayılan açılış nedenleri uygulamada tanımlı", async () => {
+  const { ACILIS_ARIZA } = await import("../cekirdek.js");
+  const ino = oku("firmware-src/dpt_esp32/dpt_esp32.ino");
+  const adlar = new Set([...ino.matchAll(/return "([A-Z_]+)";/g)].map((m) => m[1]));
+  for (const n of Object.keys(ACILIS_ARIZA)) assert.ok(adlar.has(n), `${n} test yazılımında yok`);
+  for (const n of ["DUSUK_GERILIM", "COKME", "BEKCI"]) assert.ok(ACILIS_ARIZA[n], `${n} uygulamada yok`);
+});
+
+test("test yazılımının BOZUK/UYARI parça mesajlarının hepsinin Türkçesi var", async () => {
+  const { CEVIRI } = await import("../cekirdek.js");
+  const ino = oku("firmware-src/dpt_esp32/bilesen.ino");
+  const mesajlar = [...ino.matchAll(/bilesenYaz\("[A-Z_]+", "(?:BOZUK|UYARI)", "([^"]+)"/g)].map((m) => m[1]);
+  assert.ok(mesajlar.length > 10);
+  for (const m of mesajlar) assert.ok(CEVIRI.some(([k]) => m.startsWith(k)), `çevirisi yok: ${m}`);
+});

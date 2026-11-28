@@ -1,7 +1,9 @@
 // Parca (bilesen) testleri: pin testinden sonra kartin ustundeki parcalari dener.
 //
 // Komut: B:<duzenek>:<test>[:<arg>]   (duzenek uymazsa hicbir seye dokunulmaz)
-//   oto          cip, flash, PSRAM, sicaklik, Wi-Fi, IMU (modelde varsa) - kullanici gerekmez
+//   oto          cip, flash (boyut + tam okuma + yazma), PSRAM, sicaklik, Wi-Fi, IMU (modelde varsa)
+//   guc          guc dayaniklilik testi: ~8 sn Wi-Fi en yuksek guc + islemci tam yuk (+ LED beyaz).
+//                Besleme zayifsa kart "dusuk gerilim" ile yeniden baslar; uygulama bunu DPT;ACILIS'tan okur.
 //   led:<r|g|b|0> RGB LED'i o renge ayarlar (0: kapat). Uygulama kullaniciya "goruyor musun" diye sorar.
 //   but          BUT dugmesine basilmasini 15 sn bekler
 //   mik          mikrofonu 4 sn dinler (Deneyap Kart); kullanici 1. saniyeden sonra el cirpar
@@ -11,6 +13,14 @@
 // birlesik olabilir; o pinler bu sirada giriste bekler ve LED zayif surusle yakilir.
 
 #include <WiFi.h>
+#include "esp_partition.h"
+#include "esp_ota_ops.h"
+#include "esp_image_format.h"
+#include "esp_rom_crc.h"
+#include "esp_heap_caps.h"
+#ifdef DPT_DENEME
+#include "esp_private/system_internal.h"
+#endif
 #if CONFIG_IDF_TARGET_ESP32
 #include <ESP_I2S.h>
 #endif
@@ -71,6 +81,71 @@ void flashTesti() {
   String d = String(mb) + " MB";
   if (mb == p.flashMB) bilesenYaz("FLASH", "OK", "Flash beklenen boyutta, test yazilimi buradan calisiyor", d);
   else bilesenYaz("FLASH", "UYARI", "Flash boyutu bu model icin beklenenden farkli", d + " (beklenen " + String(p.flashMB) + " MB)");
+}
+
+// Flash'in tamami: (1) calisan programin SHA-256 saglama toplami dogrulanir, (2) flash bastan sona iki kez
+// okunup iki okumanin ayni ciktigi kontrol edilir, (3) kullanilmayan ikinci program bolumunun (app1/ota_1)
+// son 4 KB'lik sektorune desen yazilip geri okunur ve sektor yeniden silinir. Calisan programa dokunulmaz.
+void flashTamTesti() {
+  uint32_t boyut = 0;
+  if (esp_flash_get_size(NULL, &boyut) != ESP_OK || boyut == 0) return;   // FLASH satiri zaten bozuk dedi
+  const size_t PARCA = 4096;
+  uint8_t* t = (uint8_t*)heap_caps_malloc(PARCA, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+  if (!t) { bilesenYaz("FLASH_TAM", "UYARI", "Flash testi icin bellek ayrilamadi", ""); return; }
+  char d[120];
+
+  // 1) program dogrulama
+  const esp_partition_t* calisan = esp_ota_get_running_partition();
+  bool programOk = false;
+  uint32_t programBoyut = 0;
+  if (calisan) {
+    esp_partition_pos_t konum = {calisan->address, calisan->size};
+    esp_image_metadata_t md = {};
+    programOk = esp_image_verify(ESP_IMAGE_VERIFY_SILENT, &konum, &md) == ESP_OK;
+    programBoyut = md.image_len;
+  }
+
+  // 2) tam okuma x2
+  uint32_t crc[2] = {0, 0};
+  int okumaHata = 0;
+  uint32_t t0 = millis();
+  for (int tur = 0; tur < 2; tur++) {
+    for (uint32_t a = 0; a < boyut; a += PARCA) {
+      if (esp_flash_read(NULL, t, a, PARCA) != ESP_OK) okumaHata++;
+      else crc[tur] = esp_rom_crc32_le(crc[tur], t, PARCA);
+      if ((a & 0x3FFFF) == 0) vTaskDelay(1);            // tek cekirdekli kartlarda bekci zamanlayicisi icin
+    }
+  }
+  uint32_t sure = millis() - t0;
+
+  // 3) yazma: app1'in son sektoru (calisan bolum degilse)
+  const esp_partition_t* bos = esp_partition_find_first(ESP_PARTITION_TYPE_APP, ESP_PARTITION_SUBTYPE_APP_OTA_1, NULL);
+  int yazmaHata = -1;                                    // -1: denenmedi
+  if (bos && calisan && bos->address != calisan->address && bos->size >= PARCA) {
+    uint32_t off = bos->size - PARCA;
+    yazmaHata = 0;
+    if (esp_partition_erase_range(bos, off, PARCA) != ESP_OK) yazmaHata = 9999;
+    else {
+      for (int tur = 0; tur < 2 && yazmaHata == 0; tur++) {
+        for (size_t i = 0; i < PARCA; i++) t[i] = (uint8_t)((i * 37 + 11) ^ (tur ? 0xFF : 0x00));
+        if (tur) esp_partition_erase_range(bos, off, PARCA);
+        if (esp_partition_write(bos, off, t, PARCA) != ESP_OK) { yazmaHata = 9999; break; }
+        memset(t, 0, PARCA);
+        if (esp_partition_read(bos, off, t, PARCA) != ESP_OK) { yazmaHata = 9999; break; }
+        for (size_t i = 0; i < PARCA; i++) if (t[i] != (uint8_t)((i * 37 + 11) ^ (tur ? 0xFF : 0x00))) yazmaHata++;
+      }
+      esp_partition_erase_range(bos, off, PARCA);        // sektoru bos (0xFF) birak
+    }
+  }
+  free(t);
+
+  snprintf(d, sizeof(d), "%lu MB 2 kez okundu (%lu ms), program %lu KB, yazma %s",
+           (unsigned long)(boyut >> 20), (unsigned long)sure, (unsigned long)(programBoyut / 1024),
+           yazmaHata < 0 ? "denenmedi" : yazmaHata == 0 ? "tamam" : "hatali");
+  if (!programOk) bilesenYaz("FLASH_TAM", "BOZUK", "Flash'taki programin saglama toplami tutmuyor (flash hatali okuyor)", d);
+  else if (okumaHata || crc[0] != crc[1]) bilesenYaz("FLASH_TAM", "BOZUK", "Flash iki okumada farkli veri verdi (flash cipi ya da baglantisi zayif)", d);
+  else if (yazmaHata > 0) bilesenYaz("FLASH_TAM", "BOZUK", "Flash'a yazilan veri geri dogru okunmadi", d);
+  else bilesenYaz("FLASH_TAM", "OK", "Flash'in tamami okundu, program dogrulandi, yazma calisiyor", d);
 }
 
 void psramTesti() {
@@ -224,6 +299,7 @@ void imuTesti() {
 void otoTestler() {
   cipTesti();
   flashTesti();
+  flashTamTesti();
   psramTesti();
   sicaklikTesti();
 #if CONFIG_IDF_TARGET_ESP32 || CONFIG_IDF_TARGET_ESP32S3
@@ -231,6 +307,86 @@ void otoTestler() {
 #endif
   wifiTesti();
 }
+
+// ---------------------------------------------------------------- guc dayaniklilik testi
+// 3,3 V regulatoru zayif, USB kablosu ince ya da USB girisi yetersizse gerilim en cok Wi-Fi acilirken
+// (RF kalibrasyonu) ve yayin yaparken duser. Test bu durumu ~8 sn boyunca tekrar tekrar olusturur:
+// Wi-Fi her turda yeniden acilir, en yuksek guc ile tarama yapilir, iki cekirdek de tam yukte calisir.
+// Gerilim kartin dusuk gerilim esiginin altina inerse kart kendini sifirlar (kalici zarar vermez);
+// yeniden acilinca DPT;ACILIS satiri DUSUK_GERILIM der. Kart dayanirsa GUC;OK yazilir.
+
+volatile bool yukCalissin = false;
+volatile bool yukBitti = true;
+#ifdef DPT_DENEME
+bool denemeGucDus = false;         // deneme: test ortasinda dusuk gerilim sifirlamasi taklit edilir
+#endif
+
+void yukGorevi(void*) {
+  volatile uint32_t x = 1;
+  while (yukCalissin) {
+    uint32_t t0 = millis();
+    while (millis() - t0 < 20) for (int i = 0; i < 2000; i++) x = x * 1664525u + 1013904223u;
+    vTaskDelay(1);                 // bosta gorevi calissin (bekci zamanlayicisi)
+  }
+  yukBitti = true;
+  vTaskDelete(NULL);
+}
+
+void gucTesti() {
+  const uint32_t SURE = 8000;
+  bool ledVar = p.led == LED_WS && ledPin >= 0;
+  if (ledVar) rgbLedWrite(ledPin, 255, 255, 255);
+  yukCalissin = true;
+  yukBitti = false;
+  if (xTaskCreatePinnedToCore(yukGorevi, "dpt_yuk", 2048, NULL, 1, NULL, 0) != pdPASS) yukBitti = true;
+  uint32_t t0 = millis();
+  int tur = 0, enCokAg = -1;
+  volatile uint32_t x = 7;
+  while (millis() - t0 < SURE) {
+    WiFi.mode(WIFI_STA);
+    WiFi.setTxPower(WIFI_POWER_19_5dBm);
+    WiFi.scanNetworks(true, true);                 // arka planda tarama
+    uint32_t t1 = millis();
+    int16_t n;
+    while ((n = WiFi.scanComplete()) == WIFI_SCAN_RUNNING && millis() - t1 < 5000) {
+      uint32_t t2 = millis();
+      while (millis() - t2 < 15) for (int i = 0; i < 2000; i++) x = x * 1103515245u + 12345u;
+      vTaskDelay(1);
+#ifdef DPT_DENEME
+      if (denemeGucDus && millis() - t0 > 2000) {
+        Serial.println("DENEME: dusuk gerilim sifirlamasi taklit ediliyor");
+        Serial.flush();
+        esp_reset_reason_set_hint(ESP_RST_BROWNOUT);
+        esp_restart();
+      }
+#endif
+    }
+    if (n > enCokAg) enCokAg = n;
+    WiFi.scanDelete();
+    WiFi.mode(WIFI_OFF);
+    tur++;
+    delay(30);
+  }
+  yukCalissin = false;
+  for (int i = 0; i < 50 && !yukBitti; i++) delay(5);
+  if (ledVar) rgbLedWrite(ledPin, 0, 0, 0);
+  char d[80];
+  snprintf(d, sizeof(d), "%lu sn, %d tur Wi-Fi acma + tarama, en cok %d ag",
+           (unsigned long)((millis() - t0) / 1000), tur, enCokAg);
+  if (tur == 0) bilesenYaz("GUC", "UYARI", "Wi-Fi acilamadigi icin yuk olusturulamadi", d);
+  else bilesenYaz("GUC", "OK", "Kart yuk altinda yeniden baslamadi, besleme yeterli", d);
+}
+
+#ifdef DPT_DENEME
+// Yalniz deneme derlemesinde: uygulamanin dusuk gerilim / cokme tanilarini gercek ariza olmadan denemek icin.
+bool denemeKomut(String k) {
+  if (k == "X:dusuk") { esp_reset_reason_set_hint(ESP_RST_BROWNOUT); esp_restart(); }
+  if (k == "X:cok") { Serial.println("DENEME: cokme"); Serial.flush(); abort(); }
+  if (k == "X:gucdus") { denemeGucDus = true; Serial.println("DENEME: guc testi 2. saniyede dusecek"); return true; }
+  if (k == "X:normal") { denemeGucDus = false; Serial.println("DENEME: normal"); return true; }
+  return false;
+}
+#endif
 
 // ---------------------------------------------------------------- LED
 
@@ -362,6 +518,7 @@ void bilesenKomut(String k) {        // k: "B:<duzenek>:<test>[:<arg>]"
   if (test == "oto") otoTestler();
   else if (test == "led") { ledTesti(arg.length() ? arg[0] : '0'); if (p.led == LED_KART && arg == "g") return; }
   else if (test == "but") butonTesti();
+  else if (test == "guc") gucTesti();
 #if CONFIG_IDF_TARGET_ESP32
   else if (test == "mik" && p.mik) mikrofonTesti();
 #endif

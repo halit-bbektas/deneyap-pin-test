@@ -16,8 +16,9 @@
 #include <Wire.h>
 #include "driver/gpio.h"
 #include "esp_flash.h"
+#include "esp_system.h"
 
-#define FW_SURUM "1.3.0"
+#define FW_SURUM "1.4.0"
 
 const uint8_t YOK = 255;
 const int TOLERANS_MV = 300;      // analog testte kabul edilen sapma (pratik deger)
@@ -140,6 +141,7 @@ int atlananSayisi = 0;
 bool duzenekOnayli = false;       // uygulama dogru duzenegi bildirdi mi
 bool imuSorunlu = false;          // model baska kanitla belli ama dahili IMU cevap vermiyor
 uint32_t butSessiz = 0;           // BUT testinden hemen sonra dugme pin testini baslatmasin
+esp_reset_reason_t acilisNedeni = ESP_RST_UNKNOWN;   // kart neden yeniden basladi (dusuk gerilim, cokme...)
 String komut;
 
 // (Arduino on isleyicisi sablon fonksiyonlarin prototipini bozdugu icin makro kullanilir)
@@ -482,11 +484,33 @@ int rapor(int& toplam, int& calisanGrup) {
   return sorunlu;
 }
 
+// Son yeniden baslamanin nedeni. DUSUK_GERILIM: besleme yuk altinda coktu (regulator, kablo, USB girisi);
+// COKME / BEKCI: yazilim takildi ya da islemci hatali calisti.
+const char* nedenAdi(esp_reset_reason_t n) {
+  switch (n) {
+    case ESP_RST_POWERON:    return "GUC_VERILDI";
+    case ESP_RST_EXT:        return "DIS_RESET";
+    case ESP_RST_SW:         return "YAZILIM";
+    case ESP_RST_PANIC:      return "COKME";
+    case ESP_RST_INT_WDT:
+    case ESP_RST_TASK_WDT:
+    case ESP_RST_WDT:        return "BEKCI";
+    case ESP_RST_DEEPSLEEP:  return "UYKU";
+    case ESP_RST_BROWNOUT:   return "DUSUK_GERILIM";
+    case ESP_RST_USB:        return "USB";
+    case ESP_RST_JTAG:       return "JTAG";
+    case ESP_RST_PWR_GLITCH: return "GUC_DALGALANMASI";
+    case ESP_RST_CPU_LOCKUP: return "COKME";
+    default:                 return "BILINMIYOR";
+  }
+}
+
 void baslikYaz() {
   String id = kimlik();
   Serial.printf("\n=== Deneyap Pin Test %s | %s | Kimlik: %s ===\n", FW_SURUM, modelAdi, id.c_str());
   Serial.printf("DPT;BASLA;%s;%s;%s\n", FW_SURUM, AILE, DUZENEK);
   Serial.printf("DPT;MODEL;%s;%s\n", modelAdi, id.c_str());
+  Serial.printf("DPT;ACILIS;%s;%lu\n", nedenAdi(acilisNedeni), (unsigned long)millis());
 }
 
 // Duzenek bu kartin degilse pinlere dokunmadan bunu bildirir.
@@ -541,9 +565,18 @@ void testiCalistir() {
 //   T:<duzenek>  ornek "T:kart" -> duzenek uyuyorsa testi calistirir
 //   B:<duzenek>:<test>        -> parca testleri (bilesen.ino)
 //   ?            -> kimlik bilgisini yazar (pinlere dokunmaz)
+//   E:<metin>    -> "DPT;EKO;<metin>" (USB-seri hattinin veri butunlugu testi; pinlere dokunmaz)
 void komutIsle(String k) {
   k.trim();
   if (k.length() == 0) return;
+  if (k.startsWith("E:")) {
+    Serial.print("DPT;EKO;");
+    Serial.println(k.substring(2));
+    return;
+  }
+#ifdef DPT_DENEME
+  if (denemeKomut(k)) return;
+#endif
   if (k == "?") {
     baslikYaz();
     Serial.println("DPT;OZET;KIMLIK;0;0;0");
@@ -570,6 +603,7 @@ void komutIsle(String k) {
 // ---------------------------------------------------------------- ana akis
 
 void setup() {
+  acilisNedeni = esp_reset_reason();
   Serial.begin(115200);
   pinMode(PIN_BUTON, INPUT_PULLUP);
   modelBelirle();                 // sadece IMU yoklamasi; test pinleri giris olarak kalir
@@ -584,7 +618,7 @@ void loop() {
       komut = "";
     } else if ((uint8_t)c < 0x20) {
       // kontrol karakterleri yok sayilir (LED testinde uygulama RX hattina sifir bayt gonderir)
-    } else if (komut.length() < 32) {
+    } else if (komut.length() < 300) {   // E: komutu 200+ karakter tasir
       komut += c;
     }
   }

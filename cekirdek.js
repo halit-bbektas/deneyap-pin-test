@@ -97,6 +97,11 @@ export const CEVIRI = [
   ["PSRAM'den bellek alinamadi", "PSRAM'den bellek alınamadı"],
   ["PSRAM'de hatali bellek hucreleri var", "PSRAM'de hatalı bellek hücreleri var"],
   ["Dahili sicaklik olcer olagan disi deger verdi", "Dahili sıcaklık ölçer olağan dışı değer verdi"],
+  ["Flash'taki programin saglama toplami tutmuyor (flash hatali okuyor)", "Flash'taki programın sağlama toplamı tutmuyor: flash hatalı okuyor"],
+  ["Flash iki okumada farkli veri verdi (flash cipi ya da baglantisi zayif)", "Flash iki okumada farklı veri verdi: flash çipi ya da bağlantısı zayıf"],
+  ["Flash'a yazilan veri geri dogru okunmadi", "Flash'a yazılan veri geri doğru okunmadı"],
+  ["Flash testi icin bellek ayrilamadi", "Flash testi için bellek ayrılamadı"],
+  ["Wi-Fi acilamadigi icin yuk olusturulamadi", "Wi-Fi açılamadığı için yük oluşturulamadı"],
   ["Wi-Fi taramasi baslatilamadi", "Wi-Fi taraması başlatılamadı"],
   ["Hic ag bulunamadi", "Hiç ağ bulunamadı"],
   ["Aglar cok zayif gorunuyor", "Ağlar çok zayıf görünüyor"],
@@ -137,6 +142,16 @@ export const SONUC = {
   BOZUK: { ad: "BOZUK", sinif: "bozuk" },
   DUZENEK_YOK: { ad: "DÜZENEK YOK", sinif: "kontrol" },
   DUZENEK_UYUMSUZ: { ad: "DÜZENEK UYUMSUZ", sinif: "kontrol" },
+  BAGLANMIYOR: { ad: "BAĞLANMIYOR", sinif: "bozuk" },     // arıza analizinden: bilgisayara bağlanamayan kart
+};
+export const BOZUK_SONUCLAR = new Set(["BOZUK", "BAGLANMIYOR"]);
+
+// DPT;ACILIS: kartın son yeniden başlama nedeni. Bunlar arıza belirtisidir.
+export const ACILIS_ARIZA = {
+  DUSUK_GERILIM: "düşük gerilim (besleme yük altında düştü)",
+  GUC_DALGALANMASI: "besleme dalgalanması",
+  COKME: "yazılım çökmesi",
+  BEKCI: "işlemcinin takılması (bekçi zamanlayıcısı)",
 };
 export const KOD_SINIF = { OK: "ok", BOZUK: "bozuk", KONTROL: "kontrol", ATLA: "atla" };
 
@@ -161,12 +176,13 @@ export function usbTuru(port) {
 
 export function blokCoz(satirlar) {
   const r = { surum: "", aile: "", duzenek: "", model: "", kimlik: "", pinler: [], atlanan: [], kisa: [], bilesenler: [],
-    sonuc: "", sorunlu: 0, kisaSayisi: 0, toplam: 0 };
+    sonuc: "", sorunlu: 0, kisaSayisi: 0, toplam: 0, acilis: null };
   for (const satir of satirlar) {
     const p = satir.split(";");
     switch (p[1]) {
       case "BASLA": r.surum = p[2]; r.aile = p[3]; r.duzenek = p[4] || AILE_DUZENEK[p[3]] || ""; break;
       case "MODEL": r.model = p[2]; r.kimlik = p[3]; break;
+      case "ACILIS": r.acilis = { neden: p[2] || "", ms: +p[3] || 0 }; break;
       case "PIN": r.pinler.push({ ad: p[2], kod: p[3], aciklama: tr(p[4] || ""), grup: p[5] || "" }); break;
       case "ATLA": r.atlanan.push({ ad: p[2], kod: "ATLA", aciklama: tr(p[3] || "") }); break;
       case "KISA": r.kisa.push({ a: p[2], b: p[3], pin: p[4] }); break;
@@ -177,9 +193,11 @@ export function blokCoz(satirlar) {
   return r;
 }
 
-export function sonucMesaji(r) {
+// otoParca: parça testleri pin testinden sonra kendiliğinden başlayacak mı
+export function sonucMesaji(r, otoParca = false) {
   if (r.sonuc === "SAGLAM") return PARCALAR[r.model] && r.surum >= "1.3.0"
-    ? `Pinler sağlam: ${r.toplam} pinin hepsi testi geçti. Şimdi aşağıdan parça testlerine geçin ya da sıradaki kartı takın.`
+    ? `Pinler sağlam: ${r.toplam} pinin hepsi testi geçti. ` +
+      (otoParca ? "Parça testleri başlıyor…" : "Şimdi aşağıdan parça testlerine geçin ya da sıradaki kartı takın.")
     : `Kart sağlam: ${r.toplam} pinin hepsi testi geçti. Sıradaki kartı takabilirsiniz.`;
   if (r.sonuc === "DUZENEK_YOK") return "Hiçbir grupta sinyal geçmedi. Kart breadboard'a tam oturmuş mu, jumper'lar takılı mı? Düzenek doğruysa kartın pinleri çalışmıyor olabilir.";
   if (r.sonuc === "DUZENEK_UYUMSUZ") return "Bu kart başka bir düzenek ister. Kart korunmak için test edilmedi.";
@@ -195,19 +213,20 @@ export function konumlar(duzenekAdi) {
 }
 
 export const PARCALAR = {
-  "Deneyap Kart": { led: "kart", mik: true, liste: "hareket sensörü, mikrofon, RGB LED, BUT, PSRAM, flash, Wi-Fi" },
-  "Deneyap Kart 1A": { led: "ws", liste: "RGB LED, BUT, PSRAM, flash, Wi-Fi" },
-  "Deneyap Kart v2": { led: "ws", liste: "hareket sensörü, RGB LED, BUT, flash, sıcaklık ölçer, Wi-Fi" },
-  "Deneyap Kart 1A v2": { led: "ws", liste: "RGB LED, BUT, flash, sıcaklık ölçer, Wi-Fi" },
-  "Deneyap Mini": { led: "ayrik", liste: "RGB LED, BUT, flash, sıcaklık ölçer, Wi-Fi" },
-  "Deneyap Mini v2": { led: "ws", liste: "RGB LED, BUT, PSRAM, flash, sıcaklık ölçer, Wi-Fi" },
-  "Deneyap Kart G": { led: "ws", liste: "RGB LED, BUT, flash, sıcaklık ölçer, Wi-Fi" },
+  "Deneyap Kart": { led: "kart", mik: true, liste: "güç devresi, USB bağlantısı, flash, PSRAM, Wi-Fi, hareket sensörü, RGB LED, BUT, mikrofon" },
+  "Deneyap Kart 1A": { led: "ws", liste: "güç devresi, USB bağlantısı, flash, PSRAM, Wi-Fi, RGB LED, BUT" },
+  "Deneyap Kart v2": { led: "ws", liste: "güç devresi, USB bağlantısı, flash, sıcaklık ölçer, Wi-Fi, hareket sensörü, RGB LED, BUT" },
+  "Deneyap Kart 1A v2": { led: "ws", liste: "güç devresi, USB bağlantısı, flash, sıcaklık ölçer, Wi-Fi, RGB LED, BUT" },
+  "Deneyap Mini": { led: "ayrik", liste: "güç devresi, USB bağlantısı, flash, sıcaklık ölçer, Wi-Fi, RGB LED, BUT" },
+  "Deneyap Mini v2": { led: "ws", liste: "güç devresi, USB bağlantısı, flash, PSRAM, sıcaklık ölçer, Wi-Fi, RGB LED, BUT" },
+  "Deneyap Kart G": { led: "ws", liste: "güç devresi, USB bağlantısı, flash, sıcaklık ölçer, Wi-Fi, RGB LED, BUT" },
 };
 
 // Kartın gönderdiği ölçüm metinlerindeki Türkçe karakterleri düzeltir.
 export function olcumTr(d) {
   return String(d || "")
     .replace(/en guclu/g, "en güçlü").replace(/ ag\b/g, " ağ").replace(/cekirdek/g, "çekirdek")
-    .replace(/gorunuyor/g, "görünüyor").replace(/en yuksek/g, "en yüksek").replace(/basili/g, "basılı");
+    .replace(/gorunuyor/g, "görünüyor").replace(/en yuksek/g, "en yüksek").replace(/basili/g, "basılı")
+    .replace(/ acma/g, " açma").replace(/en cok/g, "en çok").replace(/hatali/g, "hatalı").replace(/yazma tamam/g, "yazma doğru");
 }
 

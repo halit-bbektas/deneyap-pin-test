@@ -87,3 +87,21 @@ test("modelBul ve konumlar", () => {
   assert.deepEqual(konumlar("g").L1, { grup: 0, sira: 0 });
   assert.deepEqual(konumlar("kart").R12, { grup: 0, sira: 2 });
 });
+
+test("blokCoz kartın son yeniden başlama nedenini (DPT;ACILIS) okur", () => {
+  const r = blokCoz(["DPT;BASLA;1.4.0;ESP32-S3;kart", "DPT;ACILIS;DUSUK_GERILIM;14920", "DPT;OZET;KIMLIK;0;0;0", "DPT;BITTI"]);
+  assert.deepEqual(r.acilis, { neden: "DUSUK_GERILIM", ms: 14920 });
+  assert.equal(blokCoz(ornekBlok).acilis, null);
+});
+
+test("sonucMesaji parça testleri kendiliğinden başlayacaksa bunu söyler", () => {
+  const r = { sonuc: "SAGLAM", model: "Deneyap Kart v2", surum: "1.4.0", toplam: 20 };
+  assert.match(sonucMesaji(r, true), /Parça testleri başlıyor/);
+  assert.match(sonucMesaji(r, false), /parça testlerine geçin/);
+});
+
+test("olcumTr güç ve flash ölçümlerini Türkçeleştirir", () => {
+  assert.equal(olcumTr("8 sn, 3 tur Wi-Fi acma + tarama, en cok 7 ag"), "8 sn, 3 tur Wi-Fi açma + tarama, en çok 7 ağ");
+  assert.equal(olcumTr("4 MB 2 kez okundu, yazma tamam"), "4 MB 2 kez okundu, yazma doğru");
+  assert.equal(olcumTr("yazma hatali"), "yazma hatalı");
+});

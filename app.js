@@ -1,8 +1,10 @@
 // Deneyap Pin Test - tarayıcı uygulaması
 // Karta bağlanır, gerekirse test yazılımını yükler, testi çalıştırır ve sonucu gösterir.
 import { ESPLoader, Transport } from "./lib/esptool-js-0.7.0.js";
+import { teshisAc, teshisKur } from "./teshis.js";
 import {
   ESPRESSIF, ETIKETLER, MODELLER, modelBul, GRUP_RENKLERI, DUZENEKLER, AILE_DUZENEK, CEVIRI, SONUC, KOD_SINIF, tr, kacis, usbTuru, blokCoz, sonucMesaji, konumlar, PARCALAR, olcumTr,
+  BOZUK_SONUCLAR, ACILIS_ARIZA,
 } from "./cekirdek.js";
 
 const PORT_FILTRELERI = [
@@ -13,6 +15,7 @@ const PORT_FILTRELERI = [
 const YUKLEME_HIZLARI = [460800, 115200];
 const LISTE_ANAHTARI = "dpt-liste-v1";
 const DUZENEK_ANAHTARI = "dpt-duzenek";
+const OTO_PARCA_ANAHTARI = "dpt-oto-parca";
 
 class KullaniciHatasi extends Error {}
 
@@ -301,7 +304,8 @@ async function yazilimYukle(port) {
 
 // ------------------------------------------------------------------ ana akış
 
-async function testEt(tekrar = false) {
+// secenek.port: analizde seçilmiş port, secenek.zorla: test yazılımını her durumda yeniden yükle
+async function testEt(tekrar = false, secenek = {}) {
   if (calisiyor) return;
   calisiyor = true;
   butonlar(false);
@@ -310,9 +314,12 @@ async function testEt(tekrar = false) {
   asama("hazirlik", "tamam");
   asama("pin", "aktif");
   mesaj("");
+  analizOner(null);
   $("sonuc").hidden = true;
   const etiket = $("etiket").value.trim();
-  let port = tekrar && sonPort ? await guncelPort(sonPort, 3000) : null;
+  const zorla = !!secenek.zorla || $("zorla-yukle").checked;
+  let port = secenek.port || (tekrar && sonPort ? await guncelPort(sonPort, 3000) : null);
+  let parcayaGec = false;
 
   try {
     adim("baglan", "aktif");
@@ -323,8 +330,8 @@ async function testEt(tekrar = false) {
         adim("baglan", "");
         asamalariSifirla();
         asama("hazirlik", "aktif");
-        mesaj("Port seçilmedi. Kart listede hiç görünmüyorsa aşağıdaki 'Kart bilgisayarda hiç görünmüyor' rehberine bakın.");
-        $("gorunmuyor").open = true;
+        mesaj("Port seçilmedi.");
+        analizOner("basla", {}, "Kart listede görünmüyor muydu? Arıza analizi, sırayla soru sorarak nedenini bulur.");
         return;
       }
     }
@@ -333,7 +340,7 @@ async function testEt(tekrar = false) {
     let tur = usbTuru(port);
 
     let sonuc = null;
-    if (tur !== "rom" && !$("zorla-yukle").checked) {
+    if (tur !== "rom" && !zorla) {
       adim("kontrol", "aktif");
       mesaj("Kartta test yazılımı aranıyor…");
       sonuc = await yenidenBaglanTest(port, tur === "tinyusb" ? 600 : 300, 8000, true);
@@ -387,15 +394,40 @@ async function testEt(tekrar = false) {
     else asama("pin", sonuc.sonuc === "SAGLAM" ? "tamam" : "uyari");
     if (!$("parca-kap").hidden) asama("parca", "aktif");
     else if (sonuc.sonuc !== "DUZENEK_UYUMSUZ") asama("rapor", "tamam");
-    mesaj(sonucMesaji(sonuc));
+    mesaj(sonucMesaji(sonuc, $("oto-parca").checked));
     $("btn-tekrar").hidden = false;
+    parcayaGec = !$("parca-kap").hidden && $("oto-parca").checked;
   } catch (e) {
     hataGoster(e);
+    const tur = sonPort ? usbTuru(sonPort) : null;
+    const ipucu = { usb: tur === null ? null : tur === "uart" ? "uart" : "yerlesik" };
+    const d = analizDugumu(e);
+    if (d) analizOner(d, ipucu, "Nedenini bulmak için arıza analizini başlatın: uygulama sırayla soru sorar ve arızalı parçayı söyler.");
   } finally {
     $("port-istek").hidden = true;
     calisiyor = false;
     butonlar(true);
   }
+  if (parcayaGec) await parcaTestEt();
+}
+
+// Bağlantı hatasına göre arıza analizinin hangi sorudan başlayacağı.
+function analizDugumu(e) {
+  const m = (e && e.message) || String(e);
+  if (/Failed to open|in use|already open|Access denied/i.test(m)) return "R_PORT_MESGUL";
+  if (/test sonucunu göndermedi/.test(m)) return "R_YANIT_YOK";
+  if (/disconnect|device has been lost|lost/i.test(m)) return "R_DONGU";
+  if (/connect|sync|Timeout|timed out/i.test(m)) return "sync";
+  if (e instanceof KullaniciHatasi) return null;
+  return "com";
+}
+
+function analizOner(dugum, ipucu = {}, metin = "") {
+  const kutu = $("analiz-oneri");
+  if (!dugum) { kutu.hidden = true; return; }
+  $("analiz-oneri-metin").textContent = metin;
+  $("analiz-oneri-btn").onclick = () => { kutu.hidden = true; teshisAc(dugum, ipucu); };
+  kutu.hidden = false;
 }
 
 function hataGoster(e) {
@@ -455,6 +487,13 @@ function sonucGoster(r, etiket) {
         r.kisa.map((k) => `<li><span class="rozet bozuk">Kısa devre</span>${kacis(k.a)} ile ${kacis(k.b)} arasında (${kacis(k.pin)})</li>`).join("") +
         `</ul><p class="ipucu">Emin olmak için: aynı düzenekte sağlam olduğunu bildiğiniz bir kartı test edin. O da aynı pinlerde hata verirse sorun jumper'dadır.</p>`;
     }
+  }
+  const neden = r.acilis && ACILIS_ARIZA[r.acilis.neden];
+  if (neden) {
+    html += `<div class="not uyari"><b>Dikkat: kart bu testten önce ${kacis(neden)} yüzünden kendiliğinden yeniden başlamış.</b> ` +
+      (r.acilis.neden === "DUSUK_GERILIM" || r.acilis.neden === "GUC_DALGALANMASI"
+        ? "Kısa ve kaliteli bir kablo, bilgisayarın arkasındaki bir USB girişi deneyin. Sürerse 3,3 V regülatörü zayıftır; parça testlerindeki güç dayanıklılığı testine bakın."
+        : "Kart breadboard'da bir sıra kaymış olabilir; değilse işlemci ya da bellek arızalı olabilir. Testi bir kez daha tekrarlayın.") + `</div>`;
   }
   $("sorun-listesi").innerHTML = html;
   $("sorun-listesi").querySelector("[data-duzenek]")?.addEventListener("click", (ev) => duzenekSec(ev.target.dataset.duzenek));
@@ -611,9 +650,26 @@ function listeyeEkle(r, etiket) {
   listeCiz();
 }
 
+// Arıza analizinden: bilgisayara bağlanamayan kart, bulunan arızayla birlikte listeye yazılır.
+function analizKaydet({ model, baslik, parca, yol }) {
+  liste.push({
+    zaman: new Date().toISOString(),
+    etiket: $("etiket").value.trim(),
+    model: model || "Bilinmiyor",
+    kimlik: "",
+    sonuc: "BAGLANMIYOR",
+    sorunlu: [`${baslik} (olası parça: ${parca})`],
+    kisa: [],
+    surum: "",
+    analiz: yol,
+  });
+  listeKaydet();
+  listeCiz();
+}
+
 function listeCiz() {
   const saglam = liste.filter((k) => k.sonuc === "SAGLAM").length;
-  const bozuk = liste.filter((k) => k.sonuc === "BOZUK").length;
+  const bozuk = liste.filter((k) => BOZUK_SONUCLAR.has(k.sonuc)).length;
   $("say-toplam").textContent = liste.length;
   $("say-saglam").textContent = saglam;
   $("say-bozuk").textContent = bozuk;
@@ -670,6 +726,37 @@ const PARCA_BILGI = {
       UYARI: ["Kartın üzerindeki modül bu model için beklenenden farklı, ya da model yanlış tanındı.",
         "Kartın üstündeki model yazısına bakın. Model doğruysa kart kullanılabilir; kayda not düşün."],
       BOZUK: ["Flash çipiyle iletişim kurulamadı.", "Testi tekrarlayın. Sonuç değişmezse kartı ayırın."],
+    },
+  },
+  FLASH_TAM: {
+    ad: "Flash tam okuma ve yazma", ok: "Flash'ın tamamı iki kez okundu, program doğrulandı, yazma çalışıyor.",
+    tani: {
+      BOZUK: ["Flash çipi bazı verileri hatalı okuyor ya da yazamıyor: çip yıpranmış, modül içindeki bağlantısı zayıf ya da besleme dalgalı.",
+        "Testi bir kez tekrarlayın. Aynı sonuç çıkarsa kart rastgele çökmelere ve yükleme hatalarına yol açar: kartı \"flash arızalı\" diye etiketleyip ayırın. Onarım için modül değiştirilmeli."],
+      UYARI: ["Test yapılamadı.", "Testi tekrarlayın."],
+    },
+  },
+  USB_SERI: {
+    ad: "USB veri bağlantısı", ok: "Bilgisayara giden ve gelen verilerde hiç bozulma yok.",
+    tani: {
+      BOZUK: ["Bilgisayarla kart arasındaki veri bozuluyor ya da kayboluyor: kablo, USB soketinin lehimi ya da USB çipi (Deneyap Kart ve 1A'da CP2102) arızalı.",
+        "Başka bir kabloyla ve başka bir USB girişinde testi tekrarlayın. Düzelirse sorun kablodaydı. Düzelmezse USB soketinin bacaklarını kontrol edin; bu kart program yüklerken de hata verebilir."],
+    },
+  },
+  GUC: {
+    ad: "Güç dayanıklılığı (3,3 V regülatörü)", ok: "8 saniye en yüksek yükte (Wi-Fi + işlemci) kart yeniden başlamadı; besleme yeterli.",
+    tani: {
+      BOZUK: ["Yük gelince besleme gerilimi düşüyor: 3,3 V regülatörü zayıflamış, USB kablosu ince/uzun ya da bilgisayarın USB girişi yeterli akım vermiyor.",
+        "Önce kısa, kaliteli bir kabloyla ve bilgisayarın arkasındaki bir USB girişinde testi tekrarlayın. Düzelirse sorun kablo/girişteydi. Düzelmezse regülatör zayıftır: kart Wi-Fi'siz, düşük akımlı projelerde çalışabilir ama Wi-Fi açılınca yeniden başlar. Kalıcı çözüm regülatörün değiştirilmesidir (lehim gerektirir)."],
+      UYARI: ["Test sırasında kart yeniden başladı ya da bağlantı koptu, ama nedeni kesin değil.",
+        "USB kablosuna dokunmadan testi bir kez daha tekrarlayın. Yine olursa güç sorunu olarak kabul edin: önce kablo ve USB girişini değiştirin."],
+    },
+  },
+  ACILIS: {
+    ad: "Son yeniden başlama", ok: "Kart olağan şekilde açıldı.",
+    tani: {
+      UYARI: ["Kart bu testten önce kendiliğinden yeniden başlamış.",
+        "Testi tekrarlayın. Düşük gerilim yüzündense kablo ve USB girişini değiştirin; çökme yüzündense kartın düzenekteki yerini kontrol edin."],
     },
   },
   PSRAM: {
@@ -804,6 +891,9 @@ class KartSifirlandi extends Error {}
 // ESP32 açılış (ROM) satırları: CP210x'li kartlarda RESET'e basılınca seri porttan gelir.
 const ACILIS_SATIRI = /^ets [A-Z][a-z]{2} +\d+ \d{4}|^rst:0x[0-9a-f]+/;
 
+// ESP-IDF'in düşük gerilim kesmesi sıfırlamadan hemen önce bunu yazar (CP210x'li kartlarda görülür).
+const DUSUK_GERILIM_SATIRI = /Brownout detector was triggered/i;
+
 // blokBekle gibi, ama kart yeniden başlarsa (RESET) hemen KartSifirlandi fırlatır.
 async function parcaBekle(ok, baslangic, sure) {
   const t0 = Date.now();
@@ -812,7 +902,7 @@ async function parcaBekle(ok, baslangic, sure) {
     if (ok.koptu) throw new KartSifirlandi("bağlantı koptu");
     const s = ok.satirlar;
     for (let k = baslangic; k < s.length; k++) {
-      if (ACILIS_SATIRI.test(s[k])) throw new KartSifirlandi("kart yeniden başladı");
+      if (ACILIS_SATIRI.test(s[k]) || DUSUK_GERILIM_SATIRI.test(s[k])) throw new KartSifirlandi("kart yeniden başladı");
       if (basla < 0 && s[k].startsWith("DPT;BASLA;")) basla = k;
       if (basla >= 0 && s[k] === "DPT;BITTI") return s.slice(basla, k + 1);
     }
@@ -851,6 +941,104 @@ async function parcaKomut(ok, komut, sure) {
   return r;
 }
 
+// Kartın son yeniden başlama nedenini sorar ("?" komutu pinlere dokunmaz).
+async function acilisSor(ok) {
+  for (let deneme = 0; deneme < 2; deneme++) {
+    const idx = ok.satirlar.length;
+    await ok.yaz("?\n");
+    try {
+      const blok = await parcaBekle(ok, idx, 3000);
+      if (blok) return blokCoz(blok).acilis;
+    } catch (e) {
+      if (!(e instanceof KartSifirlandi)) throw e;
+      await bekle(1000);
+    }
+  }
+  return null;
+}
+
+// USB veri bütünlüğü: rastgele 200 karakterlik satırlar gönderilir, kart aynen geri yollar.
+async function usbEkoTesti(ok) {
+  const N = 40, U = 200;
+  const harf = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789";
+  let bozuk = 0, kayip = 0, gonderilen = 0;
+  const t0 = performance.now();
+  for (let i = 0; i < N; i++) {
+    const rnd = new Uint8Array(U);
+    crypto.getRandomValues(rnd);
+    let yuk = "";
+    for (const b of rnd) yuk += harf[b % harf.length];
+    const idx = ok.satirlar.length;
+    await ok.yaz(`E:${yuk}\n`);
+    gonderilen++;
+    const satir = await ekoBekle(ok, idx, 2000);
+    if (satir === null) { kayip++; if (kayip >= 3) break; }
+    else if (satir !== "DPT;EKO;" + yuk) bozuk++;
+  }
+  const ms = Math.round(performance.now() - t0);
+  const deger = `${gonderilen} satır (${gonderilen * U * 2} bayt) gidip geldi: ${bozuk} bozuk, ${kayip} kayıp, ${ms} ms`;
+  if (!bozuk && !kayip) return { durum: "OK", metin: "", deger };
+  return { durum: "BOZUK", metin: kayip ? "Gönderilen verinin bir kısmı geri gelmedi." : "Geri gelen veride bozulma var.", deger };
+}
+
+async function ekoBekle(ok, idx, sure) {
+  const t0 = Date.now();
+  while (Date.now() - t0 < sure) {
+    if (ok.koptu) throw new KartSifirlandi("bağlantı koptu");
+    for (let k = idx; k < ok.satirlar.length; k++) {
+      const s = ok.satirlar[k];
+      if (s.startsWith("DPT;EKO;")) return s;
+      if (ACILIS_SATIRI.test(s)) throw new KartSifirlandi("kart yeniden başladı");
+    }
+    await bekle(5);
+  }
+  return null;
+}
+
+// Güç dayanıklılığı: kart yük altında yeniden başlarsa bağlantı yeniden kurulur ve nedeni okunur.
+async function gucTestiYap(ok) {
+  parcaBilgi("Güç dayanıklılığı testi: kart 8 saniye boyunca Wi-Fi en yüksek güçte ve işlemci tam yükte çalışıyor " +
+    "(RGB LED beyaz yanabilir). Kartı ve kabloyu oynatmayın…");
+  const idx = ok.satirlar.length;
+  await ok.yaz(`B:${duzenek}:guc\n`);
+  let sifirlandi = false;
+  try {
+    const blok = await parcaBekle(ok, idx, 25000);
+    if (blok) {
+      for (const b of blokCoz(blok).bilesenler) parcaEkle(b.kod, b.durum, tr(b.aciklama), b.deger);
+      return ok;
+    }
+  } catch (e) {
+    if (!(e instanceof KartSifirlandi)) throw e;
+    sifirlandi = true;
+  }
+  const dusukSatir = ok.satirlar.slice(idx).some((s) => DUSUK_GERILIM_SATIRI.test(s));
+  parcaBilgi("Kart test sırasında yeniden başladı ya da cevap vermedi; bağlantı yeniden kuruluyor ve nedeni okunuyor…");
+  try {
+    ok = await parcaYenidenBaglan(ok);
+  } catch (e) {
+    parcaEkle("GUC", "BOZUK", "Kart yük altında kapandı ve bağlantı geri gelmedi.", "");
+    throw e;
+  }
+  const a = await acilisSor(ok);
+  const neden = dusukSatir ? "DUSUK_GERILIM" : (a?.neden || "BILINMIYOR");
+  log(`Güç testi: kart yeniden başladı mı: ${sifirlandi}, açılış nedeni: ${a ? `${a.neden}, ${a.ms} ms önce` : "okunamadı"}`);
+  if (!sifirlandi && a && a.ms > 20000) {
+    parcaEkle("GUC", "UYARI", "Kart güç testine zamanında cevap vermedi, ama yeniden başlamadı.", "", ["Kart yük altında yavaşladı ya da bağlantı takıldı.", "Testi tekrarlayın."]);
+  } else if (neden === "DUSUK_GERILIM" || neden === "GUC_DALGALANMASI") {
+    parcaEkle("GUC", "BOZUK", "Yük altında besleme gerilimi düştü ve kart kendini sıfırladı (düşük gerilim koruması).", `yeniden başlama nedeni: ${ACILIS_ARIZA[neden]}`);
+  } else if (neden === "COKME" || neden === "BEKCI") {
+    parcaEkle("GUC", "BOZUK", "Kart yük altında çöktü ve yeniden başladı.", `yeniden başlama nedeni: ${ACILIS_ARIZA[neden]}`, [
+      "Yük altında işlemci hatalı çalıştı: besleme gerilimi dalgalanıyor olabilir ya da işlemci/bellek arızalı.",
+      "Kısa, kaliteli bir kabloyla testi tekrarlayın. Yine olursa kartı Wi-Fi'li projelerde kullanmayın ve \"yük altında çöküyor\" diye etiketleyin."]);
+  } else if (neden === "GUC_VERILDI") {
+    parcaEkle("GUC", "BOZUK", "Kart yük altında tamamen kapanıp yeniden açıldı (kablo oynamadıysa besleme çöktü).", "yeniden başlama nedeni: güç kesilmesi");
+  } else {
+    parcaEkle("GUC", "UYARI", "Test sırasında kart yeniden başladı ya da bağlantı koptu.", `yeniden başlama nedeni: ${neden}`);
+  }
+  return ok;
+}
+
 function parcaHazirla(r) {
   const p = PARCALAR[r.model];
   const kap = $("parca-kap");
@@ -878,6 +1066,7 @@ async function parcaTestEt() {
   parcaSatirCiz();
   let ok = null;
   let akis = null;
+  $("parca-kap").scrollIntoView({ behavior: "smooth", block: "start" });
   try {
     const port = await guncelPort(sonPort, 3000);
     sonPort = port;
@@ -888,7 +1077,26 @@ async function parcaTestEt() {
     // 1) otomatik testler
     parcaBilgi("Otomatik testler yapılıyor: işlemci, bellek, sensörler ve Wi-Fi taraması (10-20 saniye)…");
     const oto = await parcaKomut(ok, `B:${duzenek}:oto`, 40000);
+    const neden = oto.acilis && ACILIS_ARIZA[oto.acilis.neden];
+    if (neden) parcaEkle("ACILIS", "UYARI", `Kart bu testten önce ${neden} yüzünden kendiliğinden yeniden başlamış.`, "");
     for (const b of oto.bilesenler) parcaEkle(b.kod, b.durum, tr(b.aciklama), b.deger);
+
+    if (sonSonuc.r.surum >= "1.4.0") {
+      // 1b) USB veri bütünlüğü
+      parcaBilgi("USB veri bağlantısı deneniyor: karta 40 satır gönderilip aynen geri isteniyor…");
+      try {
+        const u = await usbEkoTesti(ok);
+        parcaEkle("USB_SERI", u.durum, u.metin, u.deger);
+      } catch (e) {
+        if (!(e instanceof KartSifirlandi)) throw e;
+        ok = await parcaYenidenBaglan(ok);
+        const a = await acilisSor(ok);
+        parcaEkle("USB_SERI", "UYARI", `Test sırasında kart yeniden başladı (neden: ${a ? (ACILIS_ARIZA[a.neden] || a.neden) : "okunamadı"}).`, "",
+          ["Kart veri alışverişi sırasında yeniden başladı ya da bağlantı koptu.", "Kabloya dokunmadan testi tekrarlayın; yine olursa kabloyu ve USB girişini değiştirin."]);
+      }
+      // 1c) güç dayanıklılığı (kart yeniden başlarsa bağlantı yeniden kurulur)
+      ok = await gucTestiYap(ok);
+    }
 
     // 2) RGB LED
     const ledCevap = {};
@@ -968,21 +1176,10 @@ async function parcaTestEt() {
 
     const sorunlu = parcaSonuclari.filter((s) => s.durum === "BOZUK" || s.durum === "UYARI");
     parcaBilgi(sorunlu.length ? `Parça testi bitti: ${sorunlu.length} parçada sorun ya da uyarı var. Ayrıntılar aşağıda.` : "Parça testi bitti: bütün parçalar çalışıyor.");
-    listeyeParcaEkle(sonSonuc.r.kimlik, parcaSonuclari);
-    asama("parca", sorunlu.length ? "uyari" : "tamam");
-    asama("rapor", "tamam");
-    const kp = $("karar-parca");
-    const arizali = parcaSonuclari.filter((x) => x.durum === "BOZUK").length;
-    const uyari = parcaSonuclari.filter((x) => x.durum === "UYARI").length;
-    kp.textContent = arizali ? `Parçalar: ${arizali} arızalı${uyari ? `, ${uyari} uyarı` : ""}`
-      : uyari ? `Parçalar: ${uyari} uyarı, diğerleri çalışıyor` : "Parçalar: hepsi çalışıyor";
-    kp.hidden = false;
-    if (arizali && sonSonuc.r.sonuc === "SAGLAM") {        // pinler sağlam ama bir parça arızalı
-      $("karar").className = "karar kontrol";
-      $("karar-baslik").textContent = "KISMEN SAĞLAM";
-    }
+    parcaOzetiYaz(true);
   } catch (e) {
     parcaBilgi("");
+    if (parcaSonuclari.length) parcaOzetiYaz(false);     // yarıda kaldı: o ana kadar bulunanlar da kayda geçsin
     if (e instanceof KartSifirlandi) {
       e = new KullaniciHatasi("Kart parça testi sırasında yeniden başladı (RESET'e basılmış ya da USB bağlantısı kopmuş olabilir). Parça testlerini yeniden başlatın.");
     }
@@ -994,6 +1191,25 @@ async function parcaTestEt() {
     butonlar(true);
     $("btn-parca").disabled = false;
     $("btn-parca").textContent = "Parça testlerini tekrarla";
+  }
+}
+
+// Parça sonuçlarını karar kutusuna ve listeye yazar. bitti=false: test yarıda kaldı.
+function parcaOzetiYaz(bitti) {
+  listeyeParcaEkle(sonSonuc.r.kimlik, parcaSonuclari);
+  const arizali = parcaSonuclari.filter((x) => x.durum === "BOZUK").length;
+  const uyari = parcaSonuclari.filter((x) => x.durum === "UYARI").length;
+  if (bitti) {
+    asama("parca", arizali || uyari ? "uyari" : "tamam");
+    asama("rapor", "tamam");
+  }
+  const kp = $("karar-parca");
+  kp.textContent = (arizali ? `Parçalar: ${arizali} arızalı${uyari ? `, ${uyari} uyarı` : ""}`
+    : uyari ? `Parçalar: ${uyari} uyarı, diğerleri çalışıyor` : "Parçalar: hepsi çalışıyor") + (bitti ? "" : " (test yarıda kaldı)");
+  kp.hidden = false;
+  if (arizali && sonSonuc.r.sonuc === "SAGLAM") {        // pinler sağlam ama bir parça arızalı
+    $("karar").className = "karar kontrol";
+    $("karar-baslik").textContent = "KISMEN SAĞLAM";
   }
 }
 
@@ -1021,6 +1237,20 @@ async function baslat() {
   modelleriCiz();
   listeCiz();
   asama("hazirlik", "aktif");
+
+  teshisKur({
+    MODELLER, ETIKETLER, kacis,
+    listeyeKaydet: analizKaydet,
+    testBaslat: ({ port, zorla } = {}) => {
+      $("analiz").hidden = true;
+      $("test").scrollIntoView({ behavior: "smooth", block: "start" });
+      testEt(false, { port, zorla });
+    },
+  });
+  $("btn-analiz").addEventListener("click", () => teshisAc("basla"));
+  document.querySelectorAll("[data-analiz]").forEach((b) => b.addEventListener("click", () => teshisAc(b.dataset.analiz)));
+  $("oto-parca").checked = depoOku(OTO_PARCA_ANAHTARI) !== "0";
+  $("oto-parca").addEventListener("change", () => depoYaz(OTO_PARCA_ANAHTARI, $("oto-parca").checked ? "1" : "0"));
 
   $("btn-test").addEventListener("click", () => testEt(false));
   $("btn-tekrar").addEventListener("click", () => testEt(true));

@@ -42,6 +42,9 @@ Pin testinden sonra kartın üstündeki parçalar modele göre denenir (komut `B
 | Test | Nasıl | Modeller |
 | --- | --- | --- |
 | İşlemci, flash | Otomatik; fiziksel flash boyutu modelle karşılaştırılır | Hepsi |
+| Flash tam okuma ve yazma | Otomatik; çalışan programın SHA-256'sı doğrulanır, flash iki kez baştan sona okunup karşılaştırılır, boştaki `app1` bölümünün son sektörüne yazılıp geri okunur | Hepsi |
+| USB veri bağlantısı | Otomatik; 40 rastgele 200 karakterlik satır gönderilir (`E:<metin>`), kart aynen geri yollar | Hepsi |
+| Güç dayanıklılığı (3,3 V regülatörü) | Otomatik; ~8 sn Wi-Fi en yüksek güç + iki çekirdek tam yük. Kart düşük gerilimle yeniden başlarsa uygulama yeniden bağlanıp nedeni `DPT;ACILIS` satırından okur | Hepsi |
 | PSRAM | Otomatik; 4 MB'a kadar yazma/okuma | Deneyap Kart, 1A, Mini v2 |
 | Wi-Fi ve anten | Otomatik; ağ taraması ve sinyal gücü | Hepsi |
 | Sıcaklık ölçer | Otomatik | v2, 1A v2, Mini, Mini v2, G |
@@ -51,6 +54,12 @@ Pin testinden sonra kartın üstündeki parçalar modele göre denenir (komut `B
 | Mikrofon (MP34DT05) | El çırpma sesi ölçülür | Deneyap Kart |
 
 Her sorunlu parça için uygulama olası sebebi ve yapılacakları gösterir. Hareket sensörü testleri Deneyap Kart v2 ile doğrulandı (öz-test farkı ivme 265–618 mg, jiroskop 380–429 dps; veri sayfası sınırları 90–1700 mg ve 150–700 dps). Mikrofon testi henüz gerçek kartla doğrulanmadığı için "arızalı" yerine en fazla "kontrol et" sonucu verir.
+
+Pin testinden sonra parça testleri kendiliğinden başlar (Gelişmiş bölümünden kapatılabilir). Her test başlığında kartın son yeniden başlama nedeni (`DPT;ACILIS;<neden>;<ms>`) gelir; düşük gerilim, çökme ya da bekçi zamanlayıcısı kaynaklı bir yeniden başlama raporda uyarı olarak gösterilir.
+
+## Bağlantı arıza analizi
+
+Kart bilgisayarda görünmüyor ya da bağlanamıyorsa uygulama sırayla soru sorar (`teshis.js`): ışık, kablo ve USB girişi, multimetreyle 5V / 3V3 gerilimi ve kısa devre, Aygıt Yöneticisi, sürücü, yükleme modu, EN hattı. Ölçüm yerleri modelin pin sırasından breadboard deliği olarak verilir (ör. v2'de 5V `a15`, GND `j1`). Sonuçta arızalı olabilecek parça (USB soketi, giriş koruması, regülatör, USB çipi, kristal, EN hattı, otomatik yükleme devresi…), nedeni ve yapılacaklar gösterilir; kart listeye "bağlanmıyor" olarak kaydedilebilir. Bağlantı hatalarında uygulama analizi uygun sorudan başlatmayı önerir.
 
 ## Güvenlik
 
