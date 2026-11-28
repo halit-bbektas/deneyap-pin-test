@@ -318,7 +318,11 @@ void otoTestler() {
 volatile bool yukCalissin = false;
 volatile bool yukBitti = true;
 #ifdef DPT_DENEME
+#ifdef DPT_DENEME_GUCDUS
+bool denemeGucDus = true;          // deneme: guc testi her seferinde dusuk gerilimle sifirlanir
+#else
 bool denemeGucDus = false;         // deneme: test ortasinda dusuk gerilim sifirlamasi taklit edilir
+#endif
 #endif
 
 void yukGorevi(void*) {

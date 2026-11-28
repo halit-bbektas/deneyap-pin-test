@@ -4,7 +4,7 @@ import { ESPLoader, Transport } from "./lib/esptool-js-0.7.0.js";
 import { teshisAc, teshisKur } from "./teshis.js";
 import {
   ESPRESSIF, ETIKETLER, MODELLER, modelBul, GRUP_RENKLERI, DUZENEKLER, AILE_DUZENEK, CEVIRI, SONUC, KOD_SINIF, tr, kacis, usbTuru, blokCoz, sonucMesaji, konumlar, PARCALAR, olcumTr,
-  BOZUK_SONUCLAR, ACILIS_ARIZA,
+  BOZUK_SONUCLAR, ACILIS_ARIZA, kayitSonucu,
 } from "./cekirdek.js";
 
 const PORT_FILTRELERI = [
@@ -696,8 +696,12 @@ function listeyeEkle(r, etiket) {
     surum: r.surum,
   };
   const son = liste[liste.length - 1];
-  if (son && son.kimlik && son.kimlik === kayit.kimlik) liste[liste.length - 1] = kayit; // aynı kart tekrar test edildi
-  else liste.push(kayit);
+  if (son && son.kimlik && son.kimlik === kayit.kimlik) {    // aynı kart tekrar test edildi
+    if (son.parcalar) kayit.parcalar = son.parcalar;          // parça sonuçları yenileri gelene kadar korunur
+    liste[liste.length - 1] = kayit;
+  } else {
+    liste.push(kayit);
+  }
   listeKaydet();
   listeCiz();
 }
@@ -720,7 +724,8 @@ function analizKaydet({ model, baslik, parca, yol }) {
 }
 
 function listeCiz() {
-  const saglam = liste.filter((k) => k.sonuc === "SAGLAM").length;
+  const saglam = liste.filter((k) => kayitSonucu(k) === "SAGLAM").length;
+  $("say-kismen").textContent = liste.filter((k) => kayitSonucu(k) === "KISMEN").length;
   const bozuk = liste.filter((k) => BOZUK_SONUCLAR.has(k.sonuc)).length;
   $("say-toplam").textContent = liste.length;
   $("say-saglam").textContent = saglam;
@@ -730,7 +735,7 @@ function listeCiz() {
   $("liste-govde").innerHTML = liste.map((k, i) => ({ k, i })).reverse().map(({ k, i }) => {
     const saat = new Date(k.zaman).toLocaleTimeString("tr-TR", { hour: "2-digit", minute: "2-digit" });
     const sorunlar = [...k.sorunlu, ...k.kisa.map((x) => "Kısa devre " + x)].join(", ");
-    const s = SONUC[k.sonuc] || { ad: k.sonuc, sinif: "kontrol" };
+    const s = SONUC[kayitSonucu(k)] || { ad: k.sonuc, sinif: "kontrol" };
     return `<tr><td>${i + 1}</td><td>${saat}</td><td>${kacis(k.etiket || "–")}</td><td>${kacis(k.model)}</td>` +
       `<td class="kod">${kacis(k.kimlik)}</td><td><span class="rozet ${s.sinif}">${kacis(s.ad)}</span></td>` +
       `<td class="sorunlu">${kacis(sorunlar || "–")}</td><td class="sorunlu">${kacis(parcaOzeti(k))}</td></tr>`;
@@ -743,7 +748,7 @@ function csvIndir() {
   const satirlar = liste.map((k, i) => {
     const t = new Date(k.zaman);
     return [i + 1, t.toLocaleDateString("tr-TR"), t.toLocaleTimeString("tr-TR"), k.etiket, k.model, k.kimlik,
-      (SONUC[k.sonuc] || { ad: k.sonuc }).ad, k.sorunlu.join(", "), k.kisa.join(", "), parcaOzeti(k), k.surum];
+      (SONUC[kayitSonucu(k)] || { ad: k.sonuc }).ad, k.sorunlu.join(", "), k.kisa.join(", "), parcaOzeti(k), k.surum];
   });
   const hucre = (x) => `"${String(x ?? "").replace(/"/g, '""')}"`;
   const csv = "﻿" + [basliklar, ...satirlar].map((s) => s.map(hucre).join(";")).join("\r\n");

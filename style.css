@@ -318,12 +318,13 @@ details.ince[open] > summary::before { transform: rotate(90deg); }
 .tani p:last-child { margin: 0; }
 
 /* ------------------------------------------------ liste */
-.sayaclar { display: grid; grid-template-columns: repeat(3, minmax(0, 150px)); gap: 10px; margin-bottom: 14px; }
+.sayaclar { display: grid; grid-template-columns: repeat(4, minmax(0, 150px)); gap: 10px; margin-bottom: 14px; }
 .sayac { background: var(--panel-2); border: 1px solid var(--cizgi); border-radius: 14px; padding: 12px 16px; }
 .sayac b { display: block; font-size: 1.6rem; line-height: 1.2; }
 .sayac span { font-size: .8rem; color: var(--soluk); }
 .sayac.ok b { color: var(--ok); }
 .sayac.bozuk b { color: var(--bozuk); }
+.sayac.kontrol b { color: var(--kontrol); }
 .bos-durum { color: var(--soluk); margin: 4px 0 0; padding: 22px; text-align: center; border: 1px dashed var(--cizgi); border-radius: 14px; }
 .tablo-kap { overflow-x: auto; }
 table { border-collapse: collapse; width: 100%; font-size: .88rem; }
@@ -452,7 +453,7 @@ td.sorunlu { white-space: normal; min-width: 180px; }
   .bilgi { grid-template-columns: 1fr 1fr; }
   .karar { width: 100%; }
   .parca-liste { grid-template-columns: 1fr; }
-  .sayaclar { grid-template-columns: repeat(3, 1fr); }
+  .sayaclar { grid-template-columns: repeat(2, 1fr); }
   .analiz-soru, .analiz-sonuc { padding: 16px; }
   .analiz-link { text-align: left; }
 }

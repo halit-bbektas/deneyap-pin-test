@@ -105,3 +105,12 @@ test("olcumTr güç ve flash ölçümlerini Türkçeleştirir", () => {
   assert.equal(olcumTr("4 MB 2 kez okundu, yazma tamam"), "4 MB 2 kez okundu, yazma doğru");
   assert.equal(olcumTr("yazma hatali"), "yazma hatalı");
 });
+
+test("kayitSonucu pinleri sağlam ama parçası arızalı kartı KISMEN gösterir", async () => {
+  const { kayitSonucu } = await import("../cekirdek.js");
+  assert.equal(kayitSonucu({ sonuc: "SAGLAM" }), "SAGLAM");
+  assert.equal(kayitSonucu({ sonuc: "SAGLAM", parcalar: [{ kod: "GUC", durum: "UYARI" }] }), "SAGLAM");
+  assert.equal(kayitSonucu({ sonuc: "SAGLAM", parcalar: [{ kod: "GUC", durum: "BOZUK" }] }), "KISMEN");
+  assert.equal(kayitSonucu({ sonuc: "BOZUK", parcalar: [{ kod: "GUC", durum: "BOZUK" }] }), "BOZUK");
+  assert.equal(kayitSonucu({ sonuc: "BAGLANMIYOR" }), "BAGLANMIYOR");
+});

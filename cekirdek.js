@@ -145,7 +145,14 @@ export const SONUC = {
   DUZENEK_YOK: { ad: "DÜZENEK YOK", sinif: "kontrol" },
   DUZENEK_UYUMSUZ: { ad: "DÜZENEK UYUMSUZ", sinif: "kontrol" },
   BAGLANMIYOR: { ad: "BAĞLANMIYOR", sinif: "bozuk" },     // arıza analizinden: bilgisayara bağlanamayan kart
+  KISMEN: { ad: "KISMEN SAĞLAM", sinif: "kontrol" },        // pinler sağlam ama bir parça arızalı
 };
+
+// Listedeki bir kaydın gösterilecek sonucu: pinler sağlam ama parça testinde arızalı parça varsa KISMEN.
+export function kayitSonucu(k) {
+  if (k.sonuc === "SAGLAM" && (k.parcalar || []).some((p) => p.durum === "BOZUK")) return "KISMEN";
+  return k.sonuc;
+}
 export const BOZUK_SONUCLAR = new Set(["BOZUK", "BAGLANMIYOR"]);
 
 // DPT;ACILIS: kartın son yeniden başlama nedeni. Bunlar arıza belirtisidir.
